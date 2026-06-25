@@ -1,0 +1,14 @@
+name: jonas_theme
+description: A Tailwind-inspired Flutter design system with tokens, extensions, components and responsive helpers.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.7.0
+
+flutter:
+  uses-material-design: true
+
+dependencies:
+  flutter:
+    sdk: flutter
