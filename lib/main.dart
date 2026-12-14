@@ -39,7 +39,7 @@ class _BlogAppState extends State<BlogApp> {
       create: (_) => BlogProvider(widget.storage),
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
-        title: 'Jonas Blog',
+        title: 'BlogApp',
         theme: AppTheme.light,
         darkTheme: AppTheme.dark,
         themeMode: _themeMode,
