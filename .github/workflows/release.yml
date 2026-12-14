@@ -1,0 +1,64 @@
+name: Web-Release
+
+on:
+  push:
+    branches: ['release/v*']
+    paths: ['releases/v*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Version und Release-Notizen prüfen
+        run: |
+          version=$(awk '/^version:/ {split($2, parts, "+"); print parts[1]}' pubspec.yaml)
+          test "$GITHUB_REF" = "refs/heads/release/v$version"
+          test -s "releases/v$version.md"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: '3.44.1'
+          channel: stable
+      - name: App prüfen und Web-Paket erstellen
+        run: bash tool/build_web_release.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-release
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: web-release
+          path: build/release
+      - name: Geprüftes Archiv und Prüfsumme veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME#release/}"
+          archive="BlogApp-$tag-web.zip"
+          (cd build/release && shasum -a 256 -c "$archive.sha256")
+          gh release create "$tag" --target "$GITHUB_SHA" \
+            --title "BlogApp $tag" --notes-file "releases/$tag.md" \
+            "build/release/$archive" "build/release/$archive.sha256"
