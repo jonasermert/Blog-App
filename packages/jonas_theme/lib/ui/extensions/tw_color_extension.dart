@@ -44,7 +44,7 @@ class TwColorExtension extends ThemeExtension<TwColorExtension> {
     backgroundMuted: Color(0xFF090B0D),
     surface: Color(0xFF0B0D0F),
     surfaceElevated: Color(0xFF111418),
-    surfaceGlass: Color(0x141FFFFFFF),
+    surfaceGlass: Color(0x1FFFFFFF),
     border: Color(0xFF24272B),
     borderStrong: Color(0xFF34383F),
     text: Color(0xFFF4F4F1),

@@ -1,5 +1,3 @@
-library jonas_theme;
-
 export 'ui/app_theme.dart';
 export 'ui/tokens/tw_colors.dart';
 export 'ui/tokens/tw_radius.dart';
