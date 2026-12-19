@@ -19,6 +19,12 @@
 - [From a tap to a saved post](#from-a-tap-to-a-saved-post)
 - [Hive storage format](#hive-storage-format)
 - [Theme and presentation](#theme-and-presentation)
+- [Testing and acceptance](#testing-and-acceptance)
+- [Build a web release](#build-a-web-release)
+- [Publish on GitHub](#publish-on-github)
+- [Troubleshooting](#troubleshooting)
+- [Development roadmap](#development-roadmap)
+- [Contributing](#contributing)
 - [Fonts and attribution](#fonts-and-attribution)
 
 ## Choose a starting point
@@ -282,6 +288,158 @@ Theme selection belongs to the root widget. Post data belongs to the provider. T
 - **Typography** uses font assets declared in [pubspec.yaml](pubspec.yaml). Keep asset paths and family names consistent when replacing a font.
 
 When changing the theme, check a long title, a multiline body and both empty states in light and dark mode. Verify the bookmark remains recognizable in both states.
+
+## Testing and acceptance
+
+Run the same dependency, analysis and test commands used by the release script.
+
+```bash
+flutter pub get --enforce-lockfile
+flutter analyze --no-pub
+flutter test --no-pub
+```
+
+For a focused check while working on persistence, run the provider suite.
+
+```bash
+flutter test --no-pub test/blog_provider_test.dart
+```
+
+### Automated coverage
+
+The [provider tests](test/blog_provider_test.dart) initialize Hive in a temporary directory. They can close Hive and construct a fresh service and provider to exercise a restart. Teardown closes the box and removes the temporary directory.
+
+| Scenario | What the test checks |
+| --- | --- |
+| Save and reopen | Leading and trailing whitespace is removed, Unicode text survives and the bookmark is retained. |
+| Delete a favorite | The selected post disappears from Favorites and the other post remains. |
+| Write dates out of order | The feed follows creation dates independently of insertion order. |
+
+The tests use the filesystem through `dart:io`. Run them with the default Flutter test runner. Check browser storage separately in the packaged app.
+
+### Manual browser checks
+
+Use a disposable browser profile and sample text. Follow the [web startup instructions](#run-the-web-release) and keep the same origin throughout this checklist.
+
+- [ ] Start with an empty collection. Verify that Home and Favorites give different guidance.
+- [ ] Submit a whitespace-only title and then a whitespace-only body. Each invalid submission should keep the form open.
+- [ ] Save two posts a few seconds apart. Confirm that the newer one appears first.
+- [ ] Use a body longer than 140 characters. Compare the shortened card with the full detail view.
+- [ ] Bookmark the older post, reload the page and reopen Favorites. Confirm that only the older post appears there.
+- [ ] Remove the bookmark. Verify that both posts still appear on Home.
+- [ ] Switch themes and confirm that the text and icons remain readable at a narrow window width.
+- [ ] Bookmark the older sample again and delete it from Favorites. Reload and verify that only the newer post remains.
+
+## Build a web release
+
+On macOS or Linux, install Bash, `awk`, `zip`, `unzip` and `shasum` alongside Flutter. Run the [packaging script](tool/build_web_release.sh) from the repository root.
+
+```bash
+bash tool/build_web_release.sh
+```
+
+The script takes the version before the plus sign in `pubspec.yaml`. For `1.0.0+1`, it produces the following files.
+
+| Path | Purpose |
+| --- | --- |
+| `build/web/` | Static files ready for a local HTTP server |
+| `build/release/BlogApp-v1.0.0-web.zip` | Packaged contents of the web directory |
+| `build/release/BlogApp-v1.0.0-web.zip.sha256` | Checksum with the matching archive filename |
+
+### Build and verification steps
+
+1. Read the version and require three numeric components.
+2. Resolve the locked dependencies, run static analysis and execute the tests.
+3. Build with `flutter build web --release --no-pub --no-web-resources-cdn` to bundle CanvasKit locally.
+4. Check that `index.html`, `main.dart.js`, `flutter_bootstrap.js` and `canvaskit/canvaskit.wasm` exist and contain data.
+5. Remove any previous archive with the same name and create a fresh ZIP, excluding `.last_build_id`. This prevents obsolete files from surviving an incremental ZIP update.
+6. Test the ZIP, generate the checksum and verify it against the archive.
+
+To inspect the final package independently, run these checks from the directory containing both files.
+
+```bash
+cd build/release
+unzip -tq BlogApp-v1.0.0-web.zip
+shasum -a 256 -c BlogApp-v1.0.0-web.zip.sha256
+```
+
+A successful checksum confirms that the archive matches the supplied digest. Open the extracted package and complete the [browser checks](#manual-browser-checks) to verify behavior.
+
+## Publish on GitHub
+
+> [!CAUTION]
+> The [Web Release workflow](.github/workflows/release.yml) can publish **before a pull request is merged**. Push matching release notes only when the branch is ready to ship. Manual dispatch can also reach the publish job.
+
+### Version agreement
+
+| Input | Example for version 1.0.0 |
+| --- | --- |
+| Manifest version | `1.0.0+1` |
+| Branch | `release/v1.0.0` |
+| Non-empty release notes | [releases/v1.0.0.md](releases/v1.0.0.md) |
+| GitHub tag | `v1.0.0` |
+| Release assets | Web ZIP and matching SHA-256 file |
+
+A push must match **both** the branch pattern `release/v*` and the changed-file pattern `releases/v*.md`. A manual run bypasses the push filters, but the build job still checks the exact branch and notes for the manifest version.
+
+```mermaid
+flowchart TD
+    Push[Matching branch and notes push] --> Check{Branch and notes valid?}
+    Manual[Manual dispatch] --> Check
+    Check -->|No| Stop[Stop before packaging]
+    Check -->|Yes| Build[Analyze, test and package]
+    Build -->|Success| Upload[Upload web-release artifact]
+    Upload --> Verify[Download and verify checksum]
+    Verify -->|Success| Publish[Create release at tested commit]
+```
+
+### Maintainer checklist
+
+- [ ] Choose an unused release version. A build-number-only change produces the same tag.
+- [ ] Review the code and run the local release script before pushing release notes.
+- [ ] Check the branch name and the release notes filename against the manifest.
+- [ ] Inspect the [workflow run](https://github.com/jonasermert/Blog-App/actions/workflows/release.yml). The build job uploads `web-release` with a seven-day retention period.
+- [ ] Confirm that the publish job verified the downloaded artifact and that the [release](https://github.com/jonasermert/Blog-App/releases) points to the tested commit.
+- [ ] Download both assets and repeat the checksum and browser checks.
+
+The publish job uses `gh release create`. It does not overwrite an existing release. If a run fails late, inspect the existing tag and assets before retrying.
+
+## Troubleshooting
+
+| Symptom | What to check | Next action |
+| --- | --- | --- |
+| The app opens with an empty feed | Browser profile, host, port and scheme | Return to the [original origin](#find-your-data-after-a-restart). Preserve site data while diagnosing. |
+| A post vanished from Favorites | Bookmark state on the home card | Toggle the bookmark again if the post still exists. |
+| The save form stays open | Both fields after trimming | Enter visible text in each required field. |
+| The theme resets on reload | Current system preference | Select the theme again. Theme choice is session state. |
+| The local server reports an occupied port | An earlier server may still be running | Reuse the correct server or stop it before restarting on the same port. |
+| The browser lists files or returns 404 | Directory served by the HTTP server | Start the server inside the extracted folder containing `index.html`. |
+| The page stays blank | Browser network errors for bootstrap, JavaScript or CanvasKit | Serve the entire extracted directory over HTTP. Check that the asset paths resolve. |
+| Locked dependency resolution fails | Flutter and Dart versions, lockfile and local theme directory | Match the [release baseline](#run-from-source) and restore missing tracked files. |
+| Chrome is missing from Flutter devices | Output of `flutter doctor -v` and `flutter devices` | Check Chrome installation and Flutter web support. |
+| Checksum verification fails | Archive name, version and working directory | Download the matching pair again and verify before extracting. |
+| A push starts no release run | Branch and changed paths | Check both push filters. A README-only change does not trigger a release. |
+| A manual release stops at validation | Selected ref and notes file | Select the matching release branch and ensure its versioned notes are non-empty. |
+
+## Development roadmap
+
+These are suggested improvements based on the current implementation. They have no assigned release dates.
+
+| Priority | Proposal | Dependency | Acceptance check |
+| --- | --- | --- | --- |
+| 1 | Confirm destructive actions | Shared delete behavior for cards and details | Cancel keeps the post and bookmark intact in both views. |
+| 1 | Export and restore posts | Versioned format and an explicit duplicate-ID policy | A round trip in a fresh profile preserves IDs, text, dates and bookmarks. |
+| 2 | Edit existing posts | Reusable form validation and a provider update method | Editing preserves the original creation date and favorite state. |
+| 2 | Remember theme selection | Separate preference storage | A restart restores light, dark or system mode independently of posts. |
+| 3 | Search titles and bodies | Filtering rules for Home and Favorites | Clearing a query restores the original order and bookmark state. |
+
+## Contributing
+
+Start with the [source map](#where-to-change-a-behavior). Keep a change focused on one behavior and add a regression test when changing storage or provider logic. For UI changes, include the browser, viewport size and screenshots in both themes.
+
+When [reporting a bug](https://github.com/jonasermert/Blog-App/issues), include the version or commit, launch method, reproduction steps and expected result. For storage issues, mention whether the profile or port changed. Use sample posts and omit private text.
+
+[Back to top](#blogapp)
 
 ## Fonts and attribution
 
